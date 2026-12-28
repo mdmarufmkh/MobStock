@@ -1,0 +1,40 @@
+name: Build MobStock
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unzip project
+        run: if [ -f MobStock.zip ]; then unzip -o MobStock.zip; fi
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: 17}
+      - uses: gradle/actions/setup-gradle@v4
+        with: {gradle-version: '8.7'}
+      - name: Create signing key (first run only)
+        run: |
+          if [ ! -f mobstock.keystore ]; then
+            keytool -genkeypair -keystore mobstock.keystore -storepass mobstock -keypass mobstock -alias mobstock -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=MobStock"
+            git config user.name github-actions
+            git config user.email github-actions@github.com
+            git add mobstock.keystore
+            git commit -m "Add signing key"
+            git push
+          fi
+      - name: Build
+        env:
+          VER: ${{ github.run_number }}
+        run: |
+          echo "var VER=$VER,REPO=\"$GITHUB_REPOSITORY\";" > app/src/main/assets/config.js
+          gradle assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk MobStock.apk
+          echo "{\"version\":$VER,\"url\":\"https://github.com/$GITHUB_REPOSITORY/releases/download/v$VER/MobStock.apk\"}" > update.json
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "v${{ github.run_number }}" MobStock.apk update.json --title "MobStock 1.${{ github.run_number }}" --notes "New build" --latest
